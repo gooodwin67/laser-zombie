@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Туманная улица</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; overflow: hidden; background: #818b8b; font: 15px system-ui; color: #fff; }
+    canvas { display: block; }
+    #start { position: fixed; inset: 0; display: grid; place-items: center; overflow: auto; background: #11171988; padding: 16px; }
+    #start[hidden] { display: none; }
+    #menu { width: min(440px, 100%); display: grid; gap: 14px; padding: 24px; border: 1px solid #ffffff33; background: #1b2224; }
+    h1, p { margin: 0; }
+    h1 { font-size: 23px; }
+    p { color: #c3cecc; }
+    button, select { padding: 10px 14px; border: 1px solid #ffffff55; background: #272f30; color: inherit; font: inherit; }
+    button { cursor: pointer; }
+    #enter { background: #d1d9ce; color: #202828; font-weight: 650; }
+    #details { display: grid; grid-template-columns: repeat(auto-fit, minmax(138px, 1fr)); gap: 8px; padding: 12px; margin: 0; border: 1px solid #ffffff33; }
+    #details label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+    #street-select { display: grid; gap: 6px; }
+    #hud { position: fixed; top: 14px; left: 14px; padding: 7px 10px; background: #111719b3; pointer-events: none; }
+    #dot { position: fixed; top: 50%; left: 50%; width: 4px; height: 4px; border-radius: 50%; background: #fff9; transform: translate(-50%, -50%); pointer-events: none; }
+  </style>
+</head>
+<body>
+  <div id="dot" hidden></div>
+  <div id="hud" hidden><span id="street-name"></span> · <strong id="timer">2:00</strong> · Esc — настройки</div>
+  <div id="start">
+    <section id="menu" aria-labelledby="menu-title">
+      <h1 id="menu-title">Туманная улица</h1>
+      <label id="street-select">Улица <select id="street"></select></label>
+      <p id="model-status" role="status">Загрузка зомби…</p>
+      <fieldset id="details"><legend>Детали окружения</legend></fieldset>
+      <button id="toggle-details" type="button">Отключить все детали</button>
+      <p id="results" role="status" hidden></p>
+      <button id="enter" type="button" disabled>Начать раунд</button>
+      <p>Взгляд вниз — вперёд, прямо — стоп, высоко вверх — назад. Shift — бег. ЛКМ — выстрел, удержание — очередь. Esc — настройки.</p>
+      <p id="error" hidden>Не удалось захватить курсор. Попробуйте ещё раз.</p>
+    </section>
+  </div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
+

@@ -1,0 +1,666 @@
+import * as THREE from 'three';
+import { detailCategories, details, streets } from './street-details.js';
+import { createWeapon } from './weapon.js';
+import { createImpacts } from './impacts.js';
+import { createZombies, zombieCount } from './zombies.js';
+import { createStreetAudio } from './street-audio.js';
+import { loadZombieModels } from './zombie-model.js';
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x8d9797);
+scene.fog = new THREE.FogExp2(scene.background, 0.043);
+
+const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.1, 86);
+camera.rotation.order = 'YXZ';
+scene.add(camera);
+const weapon = createWeapon(camera, traceShot);
+const impacts = createImpacts(scene);
+const zombies = createZombies(scene);
+const streetAudio = createStreetAudio();
+const renderer = new THREE.WebGLRenderer({ powerPreference: 'low-power' });
+document.body.prepend(renderer.domElement);
+
+function resize() {
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 1, 1600 / innerWidth, 900 / innerHeight));
+  renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+}
+
+resize();
+addEventListener('resize', resize);
+scene.add(new THREE.HemisphereLight(0xcad8e2, 0x706454, 1.3));
+const sun = new THREE.DirectionalLight(0xf8e5cb, 0.8);
+sun.position.set(-15, 25, 9);
+scene.add(sun);
+const streetLight = new THREE.PointLight(0xffc487, 0, 23, 2);
+scene.add(streetLight);
+
+function randomGenerator(seed) {
+  return () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+}
+
+function texture(paint, colorSpace = THREE.SRGBColorSpace) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 256;
+  paint(canvas.getContext('2d'));
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = colorSpace;
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+  return map;
+}
+
+function grain(ctx, count, opacity, random) {
+  for (let i = 0; i < count; i++) {
+    ctx.fillStyle = random() > 0.5 ? `rgba(255,255,255,${opacity})` : `rgba(0,0,0,${opacity})`;
+    ctx.fillRect(random() * 256, random() * 256, 1 + random() * 3, 1 + random() * 2);
+  }
+}
+
+const pavement = texture(ctx => {
+  ctx.fillStyle = '#66625b';
+  ctx.fillRect(0, 0, 256, 256);
+  const random = randomGenerator(177);
+  for (let y = 0; y < 256; y += 32) {
+    for (let x = -64; x < 256; x += 64) {
+      const shade = 107 + Math.floor(random() * 19);
+      ctx.fillStyle = `rgb(${shade},${shade - 4},${shade - 10})`;
+      ctx.fillRect(x + (y % 64), y, 63, 31);
+    }
+  }
+  grain(ctx, 12000, 0.16, random);
+});
+pavement.repeat.set(1, 4);
+
+const asphalt = texture(ctx => {
+  const random = randomGenerator(71);
+  const pixels = ctx.createImageData(256, 256);
+  const angle = 2 * Math.PI / 256;
+
+  for (let y = 0; y < 256; y++) {
+    for (let x = 0; x < 256; x++) {
+      const mottling = 3 * Math.sin((2 * x + y) * angle)
+        + 2 * Math.cos((x - 3 * y) * angle)
+        + 1.5 * Math.sin((5 * x + 4 * y) * angle);
+      const aggregate = random();
+      const fleck = aggregate > 0.97 ? 13 : aggregate < 0.06 ? -9 : (aggregate - 0.5) * 7;
+      const shade = 57 + mottling + fleck;
+      const offset = (y * 256 + x) * 4;
+      pixels.data[offset] = shade;
+      pixels.data[offset + 1] = shade + 2;
+      pixels.data[offset + 2] = shade + 3;
+      pixels.data[offset + 3] = 255;
+    }
+  }
+  ctx.putImageData(pixels, 0, 0);
+});
+asphalt.repeat.set(8, 6);
+
+function facade(color, seed, heightMap = false) {
+  return texture(ctx => {
+    const random = randomGenerator(seed);
+    ctx.fillStyle = heightMap ? '#a0a0a0' : color;
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.fillStyle = heightMap ? '#656565' : '#342b2455';
+    for (let y = 4; y < 256; y += 8) {
+      ctx.fillRect(0, y, 256, 1);
+      for (let x = y % 16; x < 256; x += 16) ctx.fillRect(x, y, 1, 8);
+    }
+    grain(ctx, 9500, heightMap ? 0.05 : 0.16, random);
+    for (let y = 0; y < 256; y += 64) {
+      ctx.fillStyle = heightMap ? '#b4b4b4' : '#ddd0b066';
+      ctx.fillRect(0, y + 59, 256, 3);
+      for (let x = 0; x < 256; x += 64) {
+        ctx.fillStyle = heightMap ? '#686868' : '#302d2b';
+        ctx.fillRect(x + 13, y + 12, 38, 40);
+        const glass = ctx.createLinearGradient(x, y + 15, x, y + 49);
+        glass.addColorStop(0, random() < 0.12 ? '#9b845c' : '#526268');
+        glass.addColorStop(1, '#272c2b');
+        ctx.fillStyle = heightMap ? '#787878' : glass;
+        ctx.fillRect(x + 16, y + 15, 32, 34);
+        ctx.fillStyle = heightMap ? '#919191' : '#8b8375';
+        ctx.fillRect(x + 31, y + 15, 2, 34);
+        ctx.fillRect(x + 16, y + 27, 32, 2);
+        ctx.fillStyle = heightMap ? '#c8c8c8' : '#c1b49a';
+        ctx.fillRect(x + 11, y + 50, 42, 3);
+      }
+    }
+  }, heightMap ? THREE.NoColorSpace : THREE.SRGBColorSpace);
+}
+
+function normalFromHeight(source, strength) {
+  const { width, height } = source.image;
+  const heights = source.image.getContext('2d').getImageData(0, 0, width, height).data;
+  const sample = (x, y) => heights[((y + height) % height * width + (x + width) % width) * 4];
+
+  const normalMap = texture(ctx => {
+    const pixels = ctx.createImageData(width, height);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const dx = (sample(x - 1, y) - sample(x + 1, y)) * strength / 255;
+        const dy = (sample(x, y + 1) - sample(x, y - 1)) * strength / 255;
+        const length = Math.hypot(dx, dy, 1);
+        const offset = (y * width + x) * 4;
+        pixels.data[offset] = 128 + 127 * dx / length;
+        pixels.data[offset + 1] = 128 + 127 * dy / length;
+        pixels.data[offset + 2] = 128 + 127 / length;
+        pixels.data[offset + 3] = 255;
+      }
+    }
+    ctx.putImageData(pixels, 0, 0);
+  }, THREE.NoColorSpace);
+  normalMap.repeat.copy(source.repeat);
+  return normalMap;
+}
+
+const material = (color, map) => new THREE.MeshLambertMaterial({ color, map });
+const relief = (map, normalMap, roughness) => new THREE.MeshStandardMaterial({ map, normalMap, roughness });
+const road = relief(asphalt, normalFromHeight(asphalt, 0.65), 0.95);
+const sidewalk = relief(pavement, normalFromHeight(pavement, 1.55), 0.88);
+const stone = material(0x77746c);
+const roof = material(0x484745);
+const iron = material(0x303a3b);
+const paint = material(0xbfb8a1);
+const glass = material(0x777c70);
+const shadow = material(0x303332);
+const detailMaterial = material(0xffffff);
+const contactMap = texture(ctx => {
+  const gradient = ctx.createRadialGradient(128, 128, 38, 128, 128, 126);
+  gradient.addColorStop(0, '#0009');
+  gradient.addColorStop(1, '#0000');
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, 256, 256);
+});
+const contact = new THREE.MeshBasicMaterial({ map: contactMap, transparent: true, depthWrite: false });
+const wallHeight = facade('#a0a0a0', 100, true);
+const wallNormal = normalFromHeight(wallHeight, 2);
+wallHeight.dispose();
+const walls = ['#88715f', '#766458', '#a39077', '#777d75'].map((color, i) => relief(facade(color, i + 100), wallNormal, 0.93));
+
+const tileLength = 24;
+const lampSpacing = tileLength / 2;
+const lampLookAhead = 10;
+const firstLampDistance = 5;
+const lampHeight = 5.06;
+const extraHalfWidth = 1.2;
+const curbX = 5.35 + extraHalfWidth;
+const sidewalkHeight = 0.16;
+const lampX = 4.94 + extraHalfWidth;
+const tileCount = 7;
+const box = new THREE.BoxGeometry();
+const plane = new THREE.PlaneGeometry();
+const dummy = new THREE.Object3D();
+const partColor = new THREE.Color();
+const variantTint = new THREE.Color();
+const enabledDetails = new Set(detailCategories);
+let showCars = true;
+let street = streets[0];
+
+function makeTile() {
+  const group = new THREE.Group();
+  const batches = new Map();
+  scene.add(group);
+
+  function addBatch(geometry, surface, capacity) {
+    const mesh = new THREE.InstancedMesh(geometry, surface, capacity);
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    batches.set(surface, mesh);
+    group.add(mesh);
+  }
+
+  addBatch(plane, road, 1);
+  addBatch(plane, sidewalk, 2);
+  addBatch(plane, contact, 13);
+  addBatch(box, stone, 30);
+  addBatch(box, roof, 18);
+  addBatch(box, iron, 48);
+  addBatch(box, paint, 18);
+  addBatch(box, glass, 8);
+  addBatch(box, shadow, 22);
+  addBatch(box, detailMaterial, 32);
+  for (const wall of walls) addBatch(box, wall, 4);
+  return { group, batches, colliders: [], anchors: [], index: null, detailRevision: -1 };
+}
+
+function place(tile, surface, x, y, z, width, height, depth, rx = 0, color) {
+  const mesh = tile.batches.get(surface);
+  dummy.position.set(x, y, z);
+  dummy.rotation.set(rx, 0, 0);
+  dummy.scale.set(width, height, depth);
+  dummy.updateMatrix();
+  const instance = mesh.count++;
+  mesh.setMatrixAt(instance, dummy.matrix);
+  if (color) mesh.setColorAt(instance, color);
+}
+
+let detailRevision = 0;
+
+function populate(tile, index) {
+  tile.index = index;
+  tile.detailRevision = detailRevision;
+  tile.colliders.length = 0;
+  tile.anchors.length = 0;
+  for (const mesh of tile.batches.values()) mesh.count = 0;
+  const random = randomGenerator(index ^ street.seed);
+  const put = (surface, x, y, z, width, height, depth, rx = 0, color) => {
+    const worldX = x + Math.sign(x) * extraHalfWidth;
+    place(tile, surface, worldX, y, z, width, height, depth, rx, color);
+    if (tile.batches.get(surface).geometry !== box || y + height / 2 <= sidewalkHeight || y - height / 2 >= 1.83) return;
+    tile.colliders.push({
+      minX: worldX - width / 2, maxX: worldX + width / 2,
+      minZ: z - depth / 2, maxZ: z + depth / 2,
+    });
+  };
+
+  put(road, 0, 0, -12, 32 + 2 * extraHalfWidth, 24, 1, -Math.PI / 2);
+  for (let z = -2; z > -24; z -= 4) put(paint, 0, 0.012, z, 0.12, 0.012, 1.65);
+
+  for (const side of [-1, 1]) {
+    put(sidewalk, side * 6.85, sidewalkHeight, -12, 3.1, 24, 1, -Math.PI / 2);
+    put(stone, side * (curbX - extraHalfWidth), sidewalkHeight / 2, -12, 0.14, sidewalkHeight, 24);
+    for (const z of [-6, -18]) {
+      const height = street.height + random() * street.variation;
+      const length = 11.5;
+      const inner = 8.25 + random() * 0.55;
+      const x = side * (inner + 5);
+      const front = side * inner;
+      const wall = walls[street.walls[Math.floor(random() * street.walls.length)]];
+      put(contact, front, sidewalkHeight + .005, z, 1.55, length + .55, 1, -Math.PI / 2);
+      put(wall, x, height / 2, z, 10, height, length);
+      put(roof, x, height, z, 10.25, 0.25, length + 0.18);
+      put(stone, x, 0.42, z, 10.1, 0.84, length);
+      put(stone, front, 3.35, z, 0.27, 0.13, length);
+      put(iron, front - side * 0.07, 1.32, z + 2, 0.17, 2.33, 1.28);
+      put(stone, front - side * 0.16, 0.23, z + 2, 0.45, 0.17, 1.6);
+      put(iron, front - side * 0.1, 1.92, z - 2, 0.18, 1.53, 2.7);
+      put(glass, front - side * 0.205, 1.94, z - 2, 0.045, 1.28, 2.38);
+      put(iron, front - side * 0.235, 1.94, z - 2, 0.04, 1.29, 0.045);
+    }
+
+    const poleX = side * 5.72;
+    const poleZ = -(firstLampDistance + (side < 0 ? 0 : lampSpacing));
+    put(iron, poleX, 2.65, poleZ, 0.09, 5, 0.09);
+    put(iron, poleX - side * 0.36, 5.12, poleZ, 0.78, 0.08, 0.09);
+    put(paint, side * (lampX - extraHalfWidth), lampHeight, poleZ, 0.35, 0.13, 0.23);
+
+    for (let slot = 0; slot < 4; slot++) {
+      const serial = (index * 8 + slot * 2 + (side + 1) / 2) * 13 + street.offset;
+      const detail = details[((serial % details.length) + details.length) % details.length];
+      const z = -3 - slot * 6 + (random() - 0.5) * 1.3;
+      if (!enabledDetails.has(detail.category)) continue;
+      const x = side * (street.phase === 1 ? 7.05 : 7.4);
+      const [, width, , length] = detail.parts[0];
+      put(contact, x, sidewalkHeight + .007, z, width * detail.scale + .5, length * detail.scale + .55, 1, -Math.PI / 2);
+      if (detail.model === 0) {
+        tile.anchors.push({ x: side * (curbX + .3), depth: index * tileLength - z + length * .75, speed: .74, kind: 'kiosk' });
+      }
+      variantTint.setHex(detail.tint);
+      for (const [y, width, height, length, color, dz = 0] of detail.parts) {
+        const scale = detail.scale;
+        partColor.setHex(color).multiply(variantTint);
+        put(detailMaterial, x, 0.16 + y * scale, z + dz * scale,
+          width * scale, height * scale, length * scale, 0, partColor);
+      }
+    }
+  }
+
+  if (showCars && random() > 0.3) {
+    const x = (random() > 0.5 ? 1 : -1) * (3.35 + extraHalfWidth);
+    const z = -9 - random() * 6;
+    place(tile, contact, x, .008, z, 2.85, 5.5, 1, -Math.PI / 2);
+    tile.anchors.push({ x, depth: index * tileLength - z + 2.52, speed: .84, kind: 'car' });
+    place(tile, roof, x, 0.55, z, 1.82, 0.66, 4.1);
+    place(tile, glass, x, 1.01, z + 0.28, 1.61, 0.49, 2.15);
+    place(tile, stone, x, 1.28, z + 0.28, 1.65, 0.12, 1.89);
+    for (const dx of [-0.89, 0.89]) {
+      for (const dz of [-1.26, 1.26]) place(tile, shadow, x + dx, 0.28, z + dz, 0.18, 0.54, 0.51);
+    }
+    tile.colliders.push({
+      minX: x - 0.8, maxX: x + 0.8,
+      minZ: z - 1.89, maxZ: z + 1.89,
+      rounding: 0.18,
+    });
+  }
+
+  for (const mesh of tile.batches.values()) {
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.visible = mesh.count > 0;
+    if (mesh.visible) mesh.computeBoundingSphere();
+  }
+}
+
+const tiles = Array.from({ length: tileCount }, makeTile);
+const playerRadius = 0.32;
+const shotRay = new THREE.Raycaster();
+shotRay.far = 60;
+const reticle = new THREE.Vector2();
+const hitMatrix = new THREE.Matrix4();
+const instanceMatrix = new THREE.Matrix4();
+const hitNormalMatrix = new THREE.Matrix3();
+
+function traceShot() {
+  if (!active || !roundRunning) return;
+  roundShots++;
+  scene.updateMatrixWorld();
+  shotRay.setFromCamera(reticle, camera);
+  const surfaces = tiles.flatMap(tile => tile.group.children.filter(mesh => mesh.visible && mesh.material !== contact));
+  const hit = shotRay.intersectObjects([...surfaces, ...zombies.targets], true).find(({ object }) => {
+    for (let node = object; node; node = node.parent) {
+      if (!node.visible) return false;
+    }
+    return true;
+  });
+  if (!hit?.face) return;
+  hitMatrix.copy(hit.object.matrixWorld);
+  const isSurface = hit.instanceId !== undefined;
+  if (isSurface) {
+    hit.object.getMatrixAt(hit.instanceId, instanceMatrix);
+    hitMatrix.multiply(instanceMatrix);
+  }
+  hitNormalMatrix.getNormalMatrix(hitMatrix);
+  const normal = hit.face.normal.clone().applyNormalMatrix(hitNormalMatrix);
+  const surface = hit.object.material;
+  let kind = 'body';
+  if (isSurface) {
+    kind = surface === glass ? 'glass' : [iron, roof, detailMaterial, shadow].includes(surface) ? 'metal' : 'stone';
+    playAt(kind, hit.point);
+  } else {
+    const result = zombies.hit(hit.object);
+    if (result) {
+      roundHits++;
+      if (result.killed) roundKills++;
+    }
+  }
+  impacts.hit(hit.point, normal, Math.floor(distance / tileLength) * tileLength, kind);
+}
+
+const audioOffset = new THREE.Vector3();
+const audioRight = new THREE.Vector3();
+function playAt(kind, point) {
+  audioOffset.copy(point).sub(camera.position);
+  audioRight.set(Math.cos(yaw), 0, -Math.sin(yaw));
+  const range = audioOffset.length();
+  const pan = THREE.MathUtils.clamp(audioOffset.dot(audioRight) / Math.max(3, range * .6), -1, 1);
+  streetAudio.play(kind, pan, range);
+}
+
+function findAnchor(depth, actorIndex) {
+  const kind = ['car', 'kiosk', 'fog'][actorIndex % 3];
+  if (kind === 'fog') return { depth, x: (actorIndex % 2 ? -1 : 1) * 6, speed: .82 };
+  let best;
+  let bestDistance = 9;
+  for (const tile of tiles) {
+    for (const anchor of tile.anchors) {
+      const gap = Math.abs(anchor.depth - depth);
+      if (anchor.kind !== kind || gap >= bestDistance || !canOccupy(anchor.x, anchor.depth)) continue;
+      best = anchor;
+      bestDistance = gap;
+    }
+  }
+  return best;
+}
+
+function canOccupy(x, depth) {
+  for (const tile of tiles) {
+    if (tile.index === null) continue;
+    const z = tile.index * tileLength - depth;
+    if (z > playerRadius || z < -tileLength - playerRadius) continue;
+    for (const { minX, maxX, minZ, maxZ, rounding = 0 } of tile.colliders) {
+      const dx = x - THREE.MathUtils.clamp(x, minX, maxX);
+      const dz = z - THREE.MathUtils.clamp(z, minZ, maxZ);
+      if (dx * dx + dz * dz < (playerRadius + rounding) ** 2) return false;
+    }
+  }
+  return true;
+}
+const start = document.querySelector('#start');
+const dot = document.querySelector('#dot');
+const error = document.querySelector('#error');
+// The marked frame is inset about 1% horizontally and 1.6% vertically.
+const aimEdgeX = 0.98;
+const aimEdgeY = 0.968;
+const aimRay = new THREE.Vector3();
+let aimX = 0;
+let aimY = 0;
+let yaw = 0;
+let pitch = 0;
+let distance = 0;
+let lateralPosition = 0;
+let footHeight = 0;
+let walkingDistance = 0;
+let moveDirection = 0;
+let active = false;
+const heldShiftKeys = new Set();
+const streetSelect = document.querySelector('#street');
+const streetName = document.querySelector('#street-name');
+const detailControls = document.querySelector('#details');
+const detailToggle = document.querySelector('#toggle-details');
+const enter = document.querySelector('#enter');
+const timer = document.querySelector('#timer');
+const results = document.querySelector('#results');
+const hud = document.querySelector('#hud');
+const modelStatus = document.querySelector('#model-status');
+loadZombieModels(zombieCount).then(rigs => {
+  zombies.useModels(rigs);
+  resetActors = true;
+  modelStatus.hidden = true;
+  enter.disabled = false;
+}).catch(error => {
+  modelStatus.textContent = 'Не удалось загрузить модели зомби. Обновите страницу, чтобы повторить загрузку.';
+  console.error('Zombie GLB', error);
+});
+const roundLength = 120;
+let roundRemaining = roundLength;
+let roundRunning = false;
+let roundShots = 0;
+let roundHits = 0;
+let roundKills = 0;
+let resetActors = true;
+
+function resetRound() {
+  distance = lateralPosition = walkingDistance = yaw = 0;
+  footHeight = 0;
+  aimX = aimY = pitch = 0;
+  roundRemaining = roundLength;
+  roundShots = roundHits = roundKills = 0;
+  resetActors = true;
+  impacts.clear();
+  currentTile = null;
+}
+
+function finishRound() {
+  roundRunning = false;
+  active = false;
+  weapon.stop();
+  const accuracy = roundShots ? Math.round(100 * roundHits / roundShots) : 0;
+  results.textContent = `Раунд окончен. Зомби повержено: ${roundKills}. Попадания: ${roundHits} из ${roundShots}. Точность: ${accuracy}%.`;
+  results.hidden = false;
+  enter.textContent = 'Играть снова';
+  if (document.pointerLockElement === renderer.domElement) document.exitPointerLock();
+}
+
+streets.forEach(({ name }, index) => streetSelect.add(new Option(name, index)));
+streetName.textContent = street.name;
+
+function refreshDetails() {
+  detailRevision++;
+  currentTile = null;
+}
+
+const detailSwitches = new Map();
+for (const category of [...detailCategories, 'Машины']) {
+  const label = document.createElement('label');
+  const checkbox = document.createElement('input');
+  checkbox.type = 'checkbox';
+  checkbox.checked = true;
+  detailSwitches.set(category, checkbox);
+  label.append(checkbox, category);
+  detailControls.append(label);
+  checkbox.addEventListener('change', updateDetails);
+}
+
+function updateDetails() {
+  for (const category of detailCategories) {
+    if (detailSwitches.get(category).checked) enabledDetails.add(category);
+    else enabledDetails.delete(category);
+  }
+  showCars = detailSwitches.get('Машины').checked;
+  detailToggle.textContent = showCars || enabledDetails.size
+    ? 'Отключить все детали'
+    : 'Включить все детали';
+  refreshDetails();
+}
+
+detailToggle.addEventListener('click', () => {
+  const enable = !Array.from(detailSwitches.values()).some(input => input.checked);
+  for (const input of detailSwitches.values()) input.checked = enable;
+  updateDetails();
+});
+
+streetSelect.addEventListener('change', () => {
+  street = streets[Number(streetSelect.value)];
+  scene.background.setHex(street.fog);
+  scene.fog.color.copy(scene.background);
+  scene.fog.density = street.density;
+  streetName.textContent = street.name;
+  roundRunning = false;
+  results.hidden = true;
+  enter.textContent = 'Начать раунд';
+  resetRound();
+  refreshDetails();
+});
+
+document.addEventListener('keydown', event => {
+  if (active && event.key === 'Shift') heldShiftKeys.add(event.code);
+});
+document.addEventListener('keyup', event => {
+  heldShiftKeys.delete(event.code);
+});
+window.addEventListener('blur', () => {
+  heldShiftKeys.clear();
+  weapon.stop();
+});
+document.addEventListener('mousedown', event => {
+  if (active && event.button === 0) weapon.start(performance.now());
+});
+document.addEventListener('mouseup', event => {
+  if (event.button === 0) weapon.stop();
+});
+
+enter.addEventListener('click', async () => {
+  error.hidden = true;
+  streetAudio.unlock();
+  try {
+    await renderer.domElement.requestPointerLock();
+  } catch {
+    error.hidden = false;
+  }
+});
+
+document.addEventListener('pointerlockerror', () => { error.hidden = false; });
+document.addEventListener('pointerlockchange', () => {
+  active = document.pointerLockElement === renderer.domElement;
+  if (active && !roundRunning) {
+    resetRound();
+    roundRunning = true;
+    results.hidden = true;
+  }
+  if (!active && roundRunning) enter.textContent = 'Продолжить раунд';
+  start.hidden = active;
+  dot.hidden = !active;
+  hud.hidden = !active;
+  moveDirection = 0;
+  heldShiftKeys.clear();
+  weapon.stop();
+});
+document.addEventListener('mousemove', event => {
+  if (!active) return;
+  aimX = THREE.MathUtils.clamp(aimX + 2 * event.movementX / innerWidth, -aimEdgeX, aimEdgeX);
+  aimY = THREE.MathUtils.clamp(aimY - 2 * event.movementY / innerHeight, -aimEdgeY, aimEdgeY);
+});
+
+let previous = performance.now();
+let currentTile = null;
+renderer.setAnimationLoop(now => {
+  const elapsed = (now - previous) / 1000;
+  const dt = Math.min(0.05, elapsed);
+  previous = now;
+  aimRay.set(aimX, aimY, 0.5).applyMatrix4(camera.projectionMatrixInverse);
+  yaw = -Math.atan2(aimRay.x, -aimRay.z);
+  pitch = Math.atan2(aimRay.y, Math.hypot(aimRay.x, aimRay.z));
+  if (active && roundRunning) {
+    roundRemaining = Math.max(0, roundRemaining - elapsed);
+    const seconds = Math.ceil(roundRemaining);
+    const label = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+    if (timer.textContent !== label) timer.textContent = label;
+    if (!roundRemaining) finishRound();
+  }
+  const forwardThreshold = moveDirection === 1 ? -0.055 : -0.12;
+  const reverseThreshold = moveDirection === -1 ? 0.68 : 0.85;
+  moveDirection = 0;
+  if (active && pitch < forwardThreshold) moveDirection = 1;
+  if (active && aimY > reverseThreshold * aimEdgeY) moveDirection = -1;
+
+  let moving = false;
+  if (moveDirection) {
+    const speed = moveDirection === 1 && heldShiftKeys.size ? 10.5 : 3.5;
+    const step = moveDirection * speed * dt;
+    const substeps = Math.max(1, Math.ceil(Math.abs(step) / 0.14));
+    const forward = Math.cos(yaw) * step / substeps;
+    const sideways = -Math.sin(yaw) * step / substeps;
+    const edge = 8.25 + extraHalfWidth;
+    const oldX = lateralPosition;
+    const oldDepth = distance;
+    for (let i = 0; i < substeps; i++) {
+      const nextX = THREE.MathUtils.clamp(lateralPosition + sideways, -edge, edge);
+      if (canOccupy(nextX, distance) && !zombies.blocks(nextX, distance)) lateralPosition = nextX;
+      if (canOccupy(lateralPosition, distance + forward) && !zombies.blocks(lateralPosition, distance + forward)) distance += forward;
+    }
+    const traveled = Math.hypot(distance - oldDepth, lateralPosition - oldX);
+    walkingDistance += traveled;
+    moving = traveled > 0;
+  }
+
+  const index = Math.floor(distance / tileLength);
+  if (currentTile !== index) {
+    currentTile = index;
+    for (let offset = -1; offset < tileCount - 1; offset++) {
+      const id = index + offset;
+      const slot = (id % tileCount + tileCount) % tileCount;
+      const tile = tiles[slot];
+      if (tile.index !== id || tile.detailRevision !== detailRevision) populate(tile, id);
+      tile.group.position.z = -offset * tileLength;
+    }
+  }
+
+  const groundHeight = Math.abs(lateralPosition) >= curbX ? sidewalkHeight : 0;
+  footHeight = THREE.MathUtils.damp(footHeight, groundHeight, 15, dt);
+  const bob = moving ? Math.sin(walkingDistance * 5.6) * 0.026 : 0;
+  camera.position.set(lateralPosition, 1.67 + footHeight + bob, index * tileLength - distance);
+  camera.rotation.set(pitch, yaw, 0, 'YXZ');
+  const lightFocus = distance + lampLookAhead;
+  const lampIndex = Math.round((lightFocus - firstLampDistance) / lampSpacing);
+  const lampDistance = firstLampDistance + lampIndex * lampSpacing;
+  const lampSide = lampIndex % 2 === 0 ? -1 : 1;
+  streetLight.position.set(lampSide * lampX, lampHeight - 0.18, index * tileLength - lampDistance);
+  const proximity = 1 - Math.abs(lightFocus - lampDistance) / (lampSpacing / 2);
+  streetLight.intensity = 200 * THREE.MathUtils.smoothstep(proximity, 0, 0.45);
+  const originDepth = index * tileLength;
+  if (resetActors) {
+    zombies.reset(findAnchor);
+    resetActors = false;
+  }
+  zombies.update(active ? dt : 0, distance, originDepth, findAnchor, (x, depth) =>
+    Math.hypot(x - lateralPosition, depth - distance) >= .63 && canOccupy(x, depth),
+  (point, kind) => playAt(kind, point));
+  weapon.update(now, dt, active, moving ? walkingDistance * 5.6 : 0);
+  impacts.update(active ? dt : 0, originDepth, distance);
+  renderer.render(scene, camera);
+});
+
+
