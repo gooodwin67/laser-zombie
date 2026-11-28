@@ -56,7 +56,19 @@ export function createImpacts(scene) {
   geometry.setAttribute('position', positions);
   geometry.setAttribute('color', colors);
   geometry.setDrawRange(0, 0);
-  const dust = new THREE.Points(geometry, new THREE.PointsMaterial({ vertexColors: true, size: .036 }));
+  const speck = document.createElement('canvas');
+  speck.width = speck.height = 32;
+  const brush = speck.getContext('2d');
+  const falloff = brush.createRadialGradient(16, 16, 1, 16, 16, 15);
+  falloff.addColorStop(0, '#ffffff');
+  falloff.addColorStop(.45, '#ffffffeb');
+  falloff.addColorStop(1, '#ffffff00');
+  brush.fillStyle = falloff;
+  brush.fillRect(0, 0, 32, 32);
+  const dust = new THREE.Points(geometry, new THREE.PointsMaterial({
+    map: new THREE.CanvasTexture(speck), vertexColors: true, size: .046,
+    transparent: true, depthWrite: false,
+  }));
   dust.frustumCulled = false;
   scene.add(dust);
   const particles = Array.from({ length: count }, () => ({

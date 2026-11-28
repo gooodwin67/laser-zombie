@@ -1,7 +1,49 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
-export function createWeapon(camera, onShot) {
+function effectTexture(paint) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  function glow(x, y, width, height, angle, stops) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    ctx.scale(width, height);
+    const gradient = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+    for (const [offset, color] of stops) gradient.addColorStop(offset, color);
+    ctx.fillStyle = gradient;
+    ctx.fillRect(-1, -1, 2, 2);
+    ctx.restore();
+  }
+  paint(glow);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+function flameTexture() {
+  return effectTexture(glow => {
+    const fire = [[0, '#fff8c9'], [.25, '#ffc369ed'], [.64, '#ff78269c'], [1, '#ef481000']];
+    for (let i = 0; i < 6; i++) {
+      const angle = (i + Math.random() * .55) * Math.PI / 3;
+      const length = 17 + Math.random() * 29;
+      const bend = Math.random() * .58 - .29;
+      for (let segment = 6; segment > 0; segment--) {
+        const t = segment / 6;
+        const direction = angle + bend * t;
+        glow(64 + Math.cos(direction) * length * t, 64 + Math.sin(direction) * length * t,
+          13 - 5 * t, 10 - 8 * t, direction, fire);
+      }
+    }
+    glow(64, 64, 19, 17, 0, [[0, '#ffffff'], [.45, '#fffbe9'], [.75, '#ffd486'], [1, '#ff9e3400']]);
+  });
+}
+
+export function createWeapon(camera, onShot, onAmmoChange) {
   const weapon = new THREE.Group();
+  const magazine = new THREE.Group();
+  let partParent = weapon;
   camera.add(weapon);
 
   const steel = new THREE.MeshStandardMaterial({ color: 0x272a29, metalness: .48, roughness: .52 });
@@ -32,40 +74,76 @@ export function createWeapon(camera, onShot) {
     mesh.position.set(x, y, z);
     mesh.scale.set(sx, sy, sz);
     mesh.rotation.x = rx;
-    weapon.add(mesh);
+    partParent.add(mesh);
     return mesh;
   }
   const block = (...args) => part(cube, ...args);
   const barrel = (material, y, z, radius, length) =>
     part(tube, material, 0, y, z, radius, length, radius, Math.PI / 2);
 
-  block(steel, 0, 0, -.26, .105, .091, .31);
-  block(edge, 0, .051, -.27, .094, .023, .294);
-  block(steel, 0, .059, -.27, .072, .019, .282);
+  // Model a side silhouette and give its edges a single bevel for highlights.
+  function profile(surface, outline, thickness, bevel, offsetX = 0) {
+    const shape = new THREE.Shape();
+    outline.forEach(([z, y], i) => {
+      if (i === 0) shape.moveTo(-z, y);
+      else shape.lineTo(-z, y);
+    });
+    shape.closePath();
+    const geometry = new THREE.ExtrudeGeometry(shape, {
+      depth: thickness, bevelEnabled: true, bevelThickness: bevel,
+      bevelSize: bevel, bevelSegments: 1, steps: 1,
+    });
+    geometry.translate(0, 0, -thickness / 2);
+    geometry.rotateY(Math.PI / 2);
+    if (surface === wood) {
+      const { position, uv } = geometry.attributes;
+      for (let i = 0; i < position.count; i++) {
+        uv.setXY(i, -position.getZ(i) * 4.8, position.getY(i) * 7 + position.getX(i) * 4);
+      }
+    }
+    return part(geometry, surface, offsetX, 0, 0, 1, 1, 1);
+  }
+  woodMap.wrapS = woodMap.wrapT = THREE.RepeatWrapping;
+
+  profile(steel, [[-.104,.04],[-.406,.04],[-.419,-.024],[-.383,-.048],
+    [-.26,-.046],[-.21,-.038],[-.11,-.041]], .088, .003);
+  // Low arched top cover with pressed strengthening ribs.
+  const cover = new THREE.CylinderGeometry(1, 1, 1, 12, 1, false, -Math.PI / 2, Math.PI);
+  part(cover, steel, 0, .037, -.263, .048, .296, .034, -Math.PI / 2);
+  for (const z of [-.172, -.223, -.274]) {
+    part(cover, edge, 0, .037, z, .049, .004, .035, -Math.PI / 2);
+  }
   block(dark, .053, .021, -.289, .005, .028, .118);
   block(edge, .066, .019, -.26, .028, .015, .031);
   block(edge, .054, -.014, -.182, .009, .012, .097, -.08);
-  block(wood, 0, -.048, -.074, .081, .116, .138, -.12);
-  block(dark, 0, -.052, -.012, .086, .124, .017, -.12);
-  block(wood, 0, -.096, -.208, .053, .118, .054, -.32);
+  profile(wood, [[-.127,.023],[-.061,.013],[.062,-.005],[.077,-.094],
+    [.043,-.099],[-.072,-.059],[-.127,-.036]], .066, .008);
+  block(dark, 0, -.05, .073, .08, .105, .011, -.13);
+  profile(wood, [[-.24,-.043],[-.19,-.044],[-.155,-.141],[-.163,-.157],
+    [-.201,-.151],[-.223,-.094]], .042, .005);
   block(steel, 0, -.064, -.262, .047, .009, .084);
   block(steel, 0, -.103, -.263, .045, .009, .084);
   block(steel, 0, -.083, -.303, .045, .046, .009);
 
-  for (let i = 0; i < 7; i++) {
-    const bend = i / 6;
-    block(steel, 0, -.066 - i * .023, -.352 + .075 * bend ** 2,
-      .06, .033, .09, -.64 * bend);
-    for (const side of [-1, 1]) {
-      block(edge, side * .031, -.068 - i * .023, -.352 + .075 * bend ** 2,
-        .006, .008, .073, -.64 * bend);
+  partParent = magazine;
+  profile(steel, [[-.391,-.043],[-.389,-.088],[-.399,-.14],[-.423,-.19],
+    [-.446,-.221],[-.385,-.252],[-.353,-.208],[-.323,-.143],[-.313,-.092],
+    [-.312,-.044]], .049, .003);
+  profile(edge, [[-.448,-.218],[-.453,-.228],[-.386,-.26],[-.38,-.249]], .054, .002);
+  for (const side of [-1, 1]) {
+    for (const z of [-.329, -.349, -.369]) {
+      profile(steel, [[z,-.066],[z-.004,-.119],[z-.018,-.164],[z-.047,-.218],
+        [z-.052,-.216],[z-.024,-.162],[z-.01,-.117],[z-.006,-.066]], .002, .0015, side * .028);
     }
   }
 
-  block(wood, 0, -.007, -.48, .101, .072, .148);
-  block(wood, 0, .053, -.482, .078, .037, .133);
-  for (const side of [-1, 1]) {
-    for (const y of [-.022, -.003, .016]) block(dark, side * .051, y, -.486, .004, .005, .101);
+  partParent = weapon;
+  profile(wood, [[-.404,.018],[-.55,.018],[-.555,-.015],[-.532,-.032],
+    [-.481,-.044],[-.431,-.041],[-.403,-.026]], .076, .009);
+  profile(wood, [[-.417,.044],[-.431,.07],[-.512,.071],[-.542,.058],
+    [-.548,.036],[-.424,.034]], .059, .006);
+  for (const z of [-.439, -.472, -.505]) {
+    block(dark, 0, .028, z, .069, .009, .019);
   }
   block(edge, 0, .004, -.553, .094, .089, .024);
   barrel(steel, .021, -.622, .015, .19);
@@ -79,39 +157,76 @@ export function createWeapon(camera, onShot) {
   for (const side of [-1, 1]) block(steel, side * .019, .109, -.687, .009, .024, .024);
   block(edge, 0, .111, -.688, .007, .024, .008);
 
-  const flash = new THREE.Group();
-  const flashMaterial = new THREE.MeshBasicMaterial({
-    color: 0xffcb78, transparent: true, opacity: .92,
-    blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
-  });
-  const flare = new THREE.ConeGeometry(.057, .21, 5);
-  for (let i = 0; i < 3; i++) {
-    const shard = new THREE.Mesh(flare, flashMaterial);
-    shard.rotation.set(-Math.PI / 2 + (i - 1) * .28, 0, i * 2.1);
-    flash.add(shard);
+  // Bake the rigid model once. The flash, smoke and recoil stay independent.
+  const originals = new Set();
+  for (const group of [weapon, magazine]) {
+    const batches = new Map();
+    for (const mesh of [...group.children]) {
+      mesh.updateMatrix();
+      originals.add(mesh.geometry);
+      const geometry = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+      geometry.applyMatrix4(mesh.matrix);
+      if (!batches.has(mesh.material)) batches.set(mesh.material, []);
+      batches.get(mesh.material).push(geometry);
+      group.remove(mesh);
+    }
+    for (const [surface, pieces] of batches) {
+      group.add(new THREE.Mesh(mergeGeometries(pieces), surface));
+      for (const piece of pieces) piece.dispose();
+    }
   }
-  flash.position.set(0, .021, -.82);
-  weapon.add(flash);
+  weapon.add(magazine);
+  for (const geometry of originals) geometry.dispose();
+
+  const flames = Array.from({ length: 4 }, flameTexture);
+  const flashMaterial = new THREE.SpriteMaterial({
+    map: flames[0], blending: THREE.AdditiveBlending, depthWrite: false, fog: false,
+  });
+  const flash = new THREE.Sprite(flashMaterial);
+  flash.position.set(0, .021, -.80);
+  flash.visible = false;
   const flashLight = new THREE.PointLight(0xffa34f, 0, 3, 2);
-  flash.add(flashLight);
+  flashLight.position.copy(flash.position);
+  const smokeMaterial = new THREE.SpriteMaterial({
+    map: effectTexture(glow => {
+      const haze = [[0, '#a7a6a1a0'], [.42, '#acada878'], [1, '#aeb0ad00']];
+      for (let i = 0; i < 12; i++) {
+        const t = i / 11;
+        glow(61 + 11 * Math.sin(t * 7), 99 - 70 * t, 8 + 16 * t, 13 + 6 * t, t, haze);
+      }
+    }),
+    transparent: true, depthWrite: false, rotation: -.12,
+  });
+  const smoke = new THREE.Sprite(smokeMaterial);
+  smoke.visible = false;
+  weapon.add(flash, flashLight, smoke);
 
   let audio;
   let noise;
   let recoil = 0;
-  let flashUntil = 0;
+  let lastShot = -Infinity;
+  let flameSize = 0;
+  let burstLength = 0;
+  let freshFlash = false;
   let firing = false;
   let nextShot = 0;
+  const capacity = 30;
+  const reloadDuration = 1.9;
+  let ammo = capacity;
+  let reloadTime = 0;
+  onAmmoChange(ammo, capacity);
 
-  function sound() {
+  function sound(frequency = 3200, endFrequency = 210, level = .32, mechanical = false) {
     if (audio?.state !== 'running') return;
     const burst = audio.createBufferSource();
     burst.buffer = noise;
     const filter = audio.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(3200, audio.currentTime);
-    filter.frequency.exponentialRampToValueAtTime(210, audio.currentTime + .09);
+    filter.type = mechanical ? 'bandpass' : 'lowpass';
+    filter.Q.value = mechanical ? 2.4 : 1;
+    filter.frequency.setValueAtTime(frequency, audio.currentTime);
+    filter.frequency.exponentialRampToValueAtTime(endFrequency, audio.currentTime + .09);
     const volume = audio.createGain();
-    volume.gain.value = .32;
+    volume.gain.value = level;
     burst.connect(filter).connect(volume).connect(audio.destination);
     burst.start();
     burst.onended = () => {
@@ -122,14 +237,28 @@ export function createWeapon(camera, onShot) {
   }
 
   function shoot(now) {
+    if (!ammo) return;
+    ammo--;
+    onAmmoChange(ammo, capacity);
     recoil = Math.min(1, recoil + .7);
-    flashUntil = now + 55;
-    flash.rotation.z = Math.random() * Math.PI * 2;
+    burstLength = now - lastShot < 280 ? Math.min(6, burstLength + 1) : 1;
+    lastShot = now;
+    freshFlash = true;
+    flashMaterial.map = flames[Math.floor(Math.random() * flames.length)];
+    flashMaterial.rotation = Math.random() * Math.PI * 2;
+    flameSize = .16 + Math.random() * .08;
     sound();
     onShot();
   }
 
   return {
+    reset() {
+      ammo = capacity;
+      reloadTime = recoil = burstLength = 0;
+      firing = freshFlash = false;
+      lastShot = -Infinity;
+      onAmmoChange(ammo, capacity);
+    },
     start(now) {
       if (firing) return;
       firing = true;
@@ -148,16 +277,47 @@ export function createWeapon(camera, onShot) {
     },
     stop() { firing = false; },
     update(now, dt, active, stride) {
-      if (firing && now >= nextShot) {
+      if (!ammo && active) {
+        const before = reloadTime;
+        reloadTime += dt;
+        if (before < .34 && reloadTime >= .34) sound(1700, 640, .31, true);
+        if (before < 1.35 && reloadTime >= 1.35) sound(850, 260, .42, true);
+        if (before < 1.62 && reloadTime >= 1.62) sound(2200, 640, .32, true);
+        if (reloadTime >= reloadDuration) {
+          ammo = capacity;
+          reloadTime = 0;
+          onAmmoChange(ammo, capacity);
+        }
+      }
+      if (active && ammo && firing && now >= nextShot) {
         shoot(now);
         nextShot = now + 100;
       }
       weapon.visible = active;
       recoil *= Math.exp(-15 * dt);
-      flash.visible = active && now < flashUntil;
-      flashLight.intensity = flash.visible ? 3.5 : 0;
-      weapon.position.set(.176 + Math.sin(stride * .5) * .009, -.154 + Math.sin(stride) * .007, -.123 + recoil * .056);
-      weapon.rotation.set(.049 + recoil * .12, .16, -.045);
+      const age = Math.max(0, now - lastShot);
+      const energy = freshFlash ? 1 : Math.max(0, 1 - age / 47);
+      freshFlash = false;
+      flash.visible = active && energy > 0;
+      flashMaterial.opacity = energy;
+      flash.scale.setScalar(flameSize * (.72 + .28 * energy));
+      flashLight.intensity = active ? 3.5 * energy * energy : 0;
+
+      smoke.visible = active && burstLength >= 3 && age > 75 && age < 590;
+      if (smoke.visible) {
+        const t = (age - 75) / 515;
+        smokeMaterial.opacity = .38 * Math.sin(Math.PI * t) * burstLength / 6;
+        smoke.position.set(-.024 * t, .046 + .115 * t, -.80 - .11 * t);
+        smoke.scale.set(.07 + .13 * t, .12 + .16 * t, 1);
+      }
+      const ease = THREE.MathUtils.smoothstep;
+      const tilt = ease(reloadTime, 0, .32) * (1 - ease(reloadTime, 1.56, reloadDuration));
+      const drop = ease(reloadTime, .32, .72) * (1 - ease(reloadTime, .94, 1.36));
+      magazine.position.set(-drop * .075, -drop * .28, drop * .06);
+      magazine.rotation.z = drop * .17;
+      weapon.position.set(.176 + Math.sin(stride * .5) * .009 - tilt * .055,
+        -.154 + Math.sin(stride) * .007 + tilt * .056, -.123 + recoil * .056);
+      weapon.rotation.set(.049 + recoil * .12 + tilt * .14, .16 - tilt * .09, -.045 + tilt * .63);
     },
   };
 }

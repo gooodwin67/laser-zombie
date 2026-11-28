@@ -2,6 +2,32 @@ import * as THREE from 'three';
 
 export const zombieCount = 9;
 
+// Interpolate skin weights at the actual impact point, including along the jawline.
+function isHeadHit(hit) {
+  const mesh = hit.object;
+  if (!mesh.isSkinnedMesh || !hit.face) return false;
+  const { skinWeight, skinIndex } = mesh.geometry.attributes;
+  const { a, b, c } = hit.face;
+  const bary = hit.barycoord ?? THREE.Triangle.getBarycoord(
+    mesh.worldToLocal(hit.point.clone()),
+    mesh.getVertexPosition(a, new THREE.Vector3()),
+    mesh.getVertexPosition(b, new THREE.Vector3()),
+    mesh.getVertexPosition(c, new THREE.Vector3()),
+    new THREE.Vector3(),
+  );
+  if (!bary) return false;
+
+  function headWeight(vertex) {
+    let sum = 0;
+    for (let slot = 0; slot < skinIndex.itemSize; slot++) {
+      const bone = mesh.skeleton.bones[skinIndex.getComponent(vertex, slot)];
+      if (bone?.name === 'headx') sum += skinWeight.getComponent(vertex, slot);
+    }
+    return sum;
+  }
+  return bary.x * headWeight(a) + bary.y * headWeight(b) + bary.z * headWeight(c) >= .5;
+}
+
 const behavior = [
   { walk: 'walk', idle: 'idle', speed: .59 },
   { walk: 'angry-walk', idle: 'idle-alt', speed: .91 },
@@ -89,13 +115,13 @@ export function createZombies(scene) {
         this.targets.push(root);
       });
     },
-    hit(mesh) {
-      for (let node = mesh; node; node = node.parent) {
+    hit(hit) {
+      for (let node = hit.object; node; node = node.parent) {
         const actor = actors[node.userData.zombieIndex];
         if (!actor) continue;
         if (actor.hits >= 3) return null;
 
-        actor.hits++;
+        actor.hits = isHeadHit(hit) ? 3 : actor.hits + 1;
         const killed = actor.hits === 3;
         actor.reaction = killed ? 'knees-death' : 'face-hit';
         actor.reactionUntil = elapsed + actor.rig.duration(actor.reaction);

@@ -20,6 +20,8 @@ export function createStreetAudio() {
       const profiles = {
         step: [95, .13, .17], scrape: [340, .33, .12], knock: [220, .19, .22],
         stone: [840, .11, .18], metal: [1560, .27, .16], glass: [3100, .22, .14],
+        thunder: [390, 2.4, .65],
+        wings: [490, .45, .48], paper: [1850, .43, .32], shutter: [305, .4, .78],
       };
       const [frequency, duration, volume] = profiles[kind];
       const source = kind === 'metal' ? audio.createOscillator() : audio.createBufferSource();
@@ -27,14 +29,39 @@ export function createStreetAudio() {
       filter.type = 'bandpass';
       filter.frequency.value = frequency;
       filter.Q.value = kind === 'glass' ? .8 : 1.4;
+      if (kind === 'shutter') {
+        filter.frequency.setValueAtTime(820, now);
+        filter.frequency.exponentialRampToValueAtTime(150, now + duration);
+      }
+      if (kind === 'thunder') {
+        filter.type = 'lowpass';
+        filter.Q.value = .65;
+        filter.frequency.exponentialRampToValueAtTime(76, now + duration);
+      }
       if (kind === 'metal') {
         source.type = 'triangle';
         source.frequency.value = frequency;
       } else {
         source.buffer = noise;
+        source.loop = kind === 'thunder';
       }
       const gain = audio.createGain();
       gain.gain.setValueAtTime(Math.max(.001, volume / (1 + distance * .24)), now);
+      if (kind === 'wings') {
+        const peak = volume / (1 + distance * .24);
+        for (let i = 0; i < 3; i++) {
+          gain.gain.setValueAtTime(.001, now + i * .12);
+          gain.gain.linearRampToValueAtTime(peak * (1 - i * .2), now + i * .12 + .035);
+          gain.gain.exponentialRampToValueAtTime(.002, now + i * .12 + .105);
+        }
+      }
+      if (kind === 'thunder') {
+        gain.gain.setValueAtTime(.001, now);
+        gain.gain.exponentialRampToValueAtTime(volume, now + .22);
+        gain.gain.exponentialRampToValueAtTime(volume * .43, now + .65);
+        gain.gain.exponentialRampToValueAtTime(volume * .60, now + .86);
+        filter.frequency.setValueAtTime(frequency, now);
+      }
       gain.gain.exponentialRampToValueAtTime(.0001, now + duration);
       const panner = audio.createStereoPanner?.();
       source.connect(filter).connect(gain);

@@ -4,6 +4,10 @@ import { createWeapon } from './weapon.js';
 import { createImpacts } from './impacts.js';
 import { createZombies, zombieCount } from './zombies.js';
 import { createStreetAudio } from './street-audio.js';
+import { createWeather } from './weather.js';
+import { evacuationSign } from './evacuation-sign.js';
+import { createStreetDecals } from './street-decals.js';
+import { createStreetEvents } from './street-events.js';
 import { loadZombieModels } from './zombie-model.js';
 
 const scene = new THREE.Scene();
@@ -13,7 +17,21 @@ scene.fog = new THREE.FogExp2(scene.background, 0.043);
 const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.1, 86);
 camera.rotation.order = 'YXZ';
 scene.add(camera);
-const weapon = createWeapon(camera, traceShot);
+const ammoHud = document.querySelector('#ammo');
+const ammoCount = document.querySelector('#ammo-count');
+const ammoTotal = document.querySelector('#ammo-total');
+const ammoLabel = document.querySelector('#ammo-label');
+const ammoRounds = document.querySelector('#ammo-rounds');
+const weapon = createWeapon(camera, traceShot, (remaining, capacity) => {
+  if (ammoRounds.childElementCount !== capacity) {
+    ammoRounds.replaceChildren(...Array.from({ length: capacity }, () => document.createElement('i')));
+    ammoTotal.textContent = `/ ${capacity}`;
+  }
+  ammoCount.textContent = String(remaining);
+  ammoLabel.textContent = remaining ? 'Патроны' : 'Перезарядка…';
+  ammoHud.classList.toggle('low', remaining <= 5);
+  for (let i = 0; i < capacity; i++) ammoRounds.children[i].classList.toggle('spent', i >= remaining);
+});
 const impacts = createImpacts(scene);
 const zombies = createZombies(scene);
 const streetAudio = createStreetAudio();
@@ -160,6 +178,10 @@ function normalFromHeight(source, strength) {
 const material = (color, map) => new THREE.MeshLambertMaterial({ color, map });
 const relief = (map, normalMap, roughness) => new THREE.MeshStandardMaterial({ map, normalMap, roughness });
 const road = relief(asphalt, normalFromHeight(asphalt, 0.65), 0.95);
+const weather = createWeather(scene, sun, road, pan => streetAudio.play('thunder', pan, 0));
+const weatherSwitch = document.querySelector('#weather-switch');
+weather.setEnabled(weatherSwitch.checked);
+weatherSwitch.addEventListener('change', () => weather.setEnabled(weatherSwitch.checked));
 const sidewalk = relief(pavement, normalFromHeight(pavement, 1.55), 0.88);
 const stone = material(0x77746c);
 const roof = material(0x484745);
@@ -168,6 +190,18 @@ const paint = material(0xbfb8a1);
 const glass = material(0x777c70);
 const shadow = material(0x303332);
 const detailMaterial = material(0xffffff);
+const plank = material(0xffffff, texture(ctx => {
+  const rng = randomGenerator(397);
+  ctx.fillStyle = '#72614d';
+  ctx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 1400; i++) {
+    ctx.fillStyle = rng() > .5 ? '#c4aa8126' : '#332b2947';
+    ctx.fillRect(rng() * 256, rng() * 256, 3 + rng() * 94, 1 + rng() * 2);
+  }
+}));
+const quarantineBoard = evacuationSign(true, randomGenerator(817));
+const wallMessage = evacuationSign(false, randomGenerator(401));
+const warningLamp = new THREE.MeshBasicMaterial({ color: 0xffaa46 });
 const contactMap = texture(ctx => {
   const gradient = ctx.createRadialGradient(128, 128, 38, 128, 128, 126);
   gradient.addColorStop(0, '#0009');
@@ -182,6 +216,7 @@ wallHeight.dispose();
 const walls = ['#88715f', '#766458', '#a39077', '#777d75'].map((color, i) => relief(facade(color, i + 100), wallNormal, 0.93));
 
 const tileLength = 24;
+const streetEvents = createStreetEvents(scene, tileLength);
 const lampSpacing = tileLength / 2;
 const lampLookAhead = 10;
 const firstLampDistance = 5;
@@ -196,7 +231,12 @@ const plane = new THREE.PlaneGeometry();
 const dummy = new THREE.Object3D();
 const partColor = new THREE.Color();
 const variantTint = new THREE.Color();
-const enabledDetails = new Set(detailCategories);
+const evacuationCategory = 'Следы эвакуации';
+const abandonedStops = 'Заброшенные остановки';
+const streetTraces = 'Следы и заросли';
+const routeEvents = 'События на улице';
+const environmentCategories = [...detailCategories, evacuationCategory, abandonedStops, streetTraces, routeEvents];
+const enabledDetails = new Set(environmentCategories);
 let showCars = true;
 let street = streets[0];
 
@@ -221,15 +261,21 @@ function makeTile() {
   addBatch(box, paint, 18);
   addBatch(box, glass, 8);
   addBatch(box, shadow, 22);
-  addBatch(box, detailMaterial, 32);
+  addBatch(box, detailMaterial, 64);
+  addBatch(box, warningLamp, 1);
+  addBatch(box, plank, 18);
+  addBatch(plane, quarantineBoard, 1);
+  addBatch(plane, wallMessage, 4);
   for (const wall of walls) addBatch(box, wall, 4);
-  return { group, batches, colliders: [], anchors: [], index: null, detailRevision: -1 };
+  const decals = createStreetDecals();
+  group.add(decals.mesh);
+  return { group, batches, decals, colliders: [], anchors: [], shutterX: 0, index: null, detailRevision: -1 };
 }
 
-function place(tile, surface, x, y, z, width, height, depth, rx = 0, color) {
+function place(tile, surface, x, y, z, width, height, depth, rx = 0, color, ry = 0, rz = 0) {
   const mesh = tile.batches.get(surface);
   dummy.position.set(x, y, z);
-  dummy.rotation.set(rx, 0, 0);
+  dummy.rotation.set(rx, ry, rz);
   dummy.scale.set(width, height, depth);
   dummy.updateMatrix();
   const instance = mesh.count++;
@@ -246,6 +292,14 @@ function populate(tile, index) {
   tile.anchors.length = 0;
   for (const mesh of tile.batches.values()) mesh.count = 0;
   const random = randomGenerator(index ^ street.seed);
+  const damage = randomGenerator(Math.imul(index + 1, 0x45d9f3b) ^ street.seed);
+  const abandoned = enabledDetails.has(evacuationCategory);
+  const traces = enabledDetails.has(streetTraces);
+  const stories = randomGenerator(Math.imul(index + 3, 0x27d4eb2d) ^ street.seed);
+  const stopSide = index % 2 === 0 ? 1 : -1;
+  const hasStop = enabledDetails.has(abandonedStops) && (index === 0 || stories() < .28);
+  const { decals } = tile;
+  decals.reset();
   const put = (surface, x, y, z, width, height, depth, rx = 0, color) => {
     const worldX = x + Math.sign(x) * extraHalfWidth;
     place(tile, surface, worldX, y, z, width, height, depth, rx, color);
@@ -255,6 +309,9 @@ function populate(tile, index) {
       minZ: z - depth / 2, maxZ: z + depth / 2,
     });
   };
+  function prop(color, x, y, z, w, h, d) {
+    put(detailMaterial, x, y, z, w, h, d, 0, partColor.setHex(color));
+  }
 
   put(road, 0, 0, -12, 32 + 2 * extraHalfWidth, 24, 1, -Math.PI / 2);
   for (let z = -2; z > -24; z -= 4) put(paint, 0, 0.012, z, 0.12, 0.012, 1.65);
@@ -268,6 +325,9 @@ function populate(tile, index) {
       const inner = 8.25 + random() * 0.55;
       const x = side * (inner + 5);
       const front = side * inner;
+      if (z === -18 && side === (index % 2 ? -1 : 1)) {
+        tile.shutterX = front + side * (extraHalfWidth - .13);
+      }
       const wall = walls[street.walls[Math.floor(random() * street.walls.length)]];
       put(contact, front, sidewalkHeight + .005, z, 1.55, length + .55, 1, -Math.PI / 2);
       put(wall, x, height / 2, z, 10, height, length);
@@ -279,6 +339,28 @@ function populate(tile, index) {
       put(iron, front - side * 0.1, 1.92, z - 2, 0.18, 1.53, 2.7);
       put(glass, front - side * 0.205, 1.94, z - 2, 0.045, 1.28, 2.38);
       put(iron, front - side * 0.235, 1.94, z - 2, 0.04, 1.29, 0.045);
+      if (abandoned && side === -stopSide && z === -6 && (index === 0 || stories() < .23)) {
+        const wallX = front + side * (extraHalfWidth - .05);
+        decals.add(1, wallX, 2.05, z + .55, 1.36, 1.36, -side * Math.PI / 2);
+        for (let i = 0; i < 3; i++) {
+          decals.add(2, wallX, 1.25 + stories() * .25, z - 3.65 - i * .43, .36, .49, -side * Math.PI / 2);
+        }
+        // Sealed supply chest and its faded medical cross.
+        prop(0x748273, front - side * .6, .45, z + .48, .57, .55, .96);
+        prop(0x43554c, front - side * .6, .74, z + .48, .62, .07, 1.01);
+        prop(0xbeb999, front - side * .9, .48, z + .48, .022, .18, .055);
+        prop(0xbeb999, front - side * .9, .48, z + .48, .025, .055, .18);
+      }
+      if (abandoned && (damage() < .48 || (index === 0 && z === -6))) {
+        const faceX = front + side * (extraHalfWidth - .31);
+        place(tile, plank, faceX, 2.16, z - 2, .08, .21, 2.66, .1 + damage() * .18);
+        place(tile, plank, faceX - side * .09, 1.77, z - 2, .08, .16, 2.52, -.22 - damage() * .23);
+        if (damage() < .55) place(tile, plank, faceX, 1.46, z - 2, .08, .15, 2.63, .04);
+      }
+      if (abandoned && (damage() < .14 || (index === 0 && side === -1 && z === -6))) {
+        place(tile, wallMessage, front + side * (extraHalfWidth - .025), 4.15, z + 1.3,
+          3.8, 1.42, 1, 0, undefined, -side * Math.PI / 2);
+      }
     }
 
     const poleX = side * 5.72;
@@ -291,6 +373,7 @@ function populate(tile, index) {
       const serial = (index * 8 + slot * 2 + (side + 1) / 2) * 13 + street.offset;
       const detail = details[((serial % details.length) + details.length) % details.length];
       const z = -3 - slot * 6 + (random() - 0.5) * 1.3;
+      if (hasStop && side === stopSide && Math.abs(z + 8) < 3.9) continue;
       if (!enabledDetails.has(detail.category)) continue;
       const x = side * (street.phase === 1 ? 7.05 : 7.4);
       const [, width, , length] = detail.parts[0];
@@ -308,6 +391,69 @@ function populate(tile, index) {
     }
   }
 
+  if (hasStop) {
+    const s = stopSide, x = 6.9 * s, z = -8;
+    for (const dz of [-1.85, 1.85]) {
+      prop(0x505956, x + .61 * s, 1.36, z + dz, .09, 2.4, .09);
+      prop(0x535650, x, .42, z + dz * .65, .49, .50, .09);
+    }
+    prop(0x626958, x + .18 * s, 2.6, z, 1.66, .11, 4.18);
+    prop(0x806e55, x, .69, z, .51, .09, 2.68);
+    prop(0x726653, x + .22 * s, .95, z, .075, .26, 2.68);
+    prop(0x555e59, x, 1.68, z + 1.84, 1.04, 1.04, .06);
+    decals.add(0, x + s * extraHalfWidth, 1.68, z + 1.879, 1, 1);
+    // Luggage left between the bench and the curb.
+    const bagX = x - .83 * s;
+    for (let i = 0; i < 2; i++) {
+      const bagZ = z + .75 - i * 1.3;
+      prop(i ? 0x645147 : 0x6a5840, bagX, .39, bagZ, .38, .46, .72);
+      for (const dz of [-.22, .22]) prop(0x403d35, bagX, .395, bagZ + dz, .393, .47, .049);
+      prop(0x363933, bagX, .65, bagZ, .09, .08, .2);
+    }
+    prop(0x473f38, bagX + .23 * s, .23, z + 1.51, .13, .13, .29);
+  }
+  if (traces) {
+    const edge = (curbX - .18) * stopSide;
+    for (let i = 0; i < 7; i++) {
+      const z = -1 - stories() * 21, w = .37 + stories() * .58;
+      decals.add(5, edge - stopSide * .35, .008, z, .9, 1.24, stories() * 2, true);
+      decals.add(4, edge, w * .23, z, w, w * .46, .35);
+      decals.add(4, edge, w * .23, z, w, w * .46, 1.92);
+    }
+    if (hasStop || stories() < .38) {
+      for (let i = 0; i < 12; i++) {
+        const x = stopSide * (curbX - .26 - i * .29) + (i % 2 ? .1 : -.1);
+        decals.add(3, x, .011, -4 - i * .43, .145, .30, stopSide * .54 + (stories() - .5) * .25, true);
+      }
+    }
+  }
+  if (abandoned && (index === 1 || stories() < .19)) {
+    // A sagging evacuation banner suspended between the facades.
+    for (let i = 0; i < 8; i++) {
+      const left = -10.2 + i * 2.55, right = left + 2.55;
+      const y1 = 4.85 + .013 * left * left, y2 = 4.85 + .013 * right * right;
+      place(tile, iron, (left + right) / 2, (y1 + y2) / 2, -14,
+        Math.hypot(2.55, y2 - y1), .032, .032, 0, undefined, 0, Math.atan2(y2 - y1, 2.55));
+      if (i > 1 && i < 6 && stories() < .8) {
+        const x = (left + right) / 2, h = .62 + stories() * .49;
+        decals.add(6, x, (y1 + y2 - h) / 2, -14, .94 + stories() * .41, h);
+      }
+    }
+  }
+  if (abandoned && (index === 0 || (index % 3 === 0 && damage() < .72))) {
+    const side = damage() < .5 ? -1 : 1;
+    const x = side * 2.65;
+    const z = -20;
+    put(stone, x, .31, z, 3.45, .62, .74);
+    for (const dx of [-1.23, 1.23]) put(iron, x + dx, .96, z, .09, 1.5, .09);
+    put(roof, x, 1.27, z, 3.05, 1.09, .085);
+    put(iron, x - side * 1.23, 1.86, z, .2, .12, .2);
+    put(warningLamp, x - side * 1.23, 2, z, .13, .17, .13);
+    place(tile, quarantineBoard, x + side * extraHalfWidth, 1.27, z + .046,
+      3.02, 1.06, 1);
+    put(plank, x + side * 1.12, .21, z + .92, .7, .42, .52);
+    put(iron, x + side * 1.12, .44, z + .92, .73, .055, .55);
+  }
   if (showCars && random() > 0.3) {
     const x = (random() > 0.5 ? 1 : -1) * (3.35 + extraHalfWidth);
     const z = -9 - random() * 6;
@@ -326,6 +472,7 @@ function populate(tile, index) {
     });
   }
 
+  decals.finish();
   for (const mesh of tile.batches.values()) {
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
@@ -370,7 +517,7 @@ function traceShot() {
     kind = surface === glass ? 'glass' : [iron, roof, detailMaterial, shadow].includes(surface) ? 'metal' : 'stone';
     playAt(kind, hit.point);
   } else {
-    const result = zombies.hit(hit.object);
+    const result = zombies.hit(hit);
     if (result) {
       roundHits++;
       if (result.killed) roundKills++;
@@ -463,6 +610,9 @@ let roundKills = 0;
 let resetActors = true;
 
 function resetRound() {
+  weapon.reset();
+  streetEvents.reset();
+  weather.reset();
   distance = lateralPosition = walkingDistance = yaw = 0;
   footHeight = 0;
   aimX = aimY = pitch = 0;
@@ -493,7 +643,7 @@ function refreshDetails() {
 }
 
 const detailSwitches = new Map();
-for (const category of [...detailCategories, 'Машины']) {
+for (const category of [...environmentCategories, 'Машины']) {
   const label = document.createElement('label');
   const checkbox = document.createElement('input');
   checkbox.type = 'checkbox';
@@ -505,7 +655,7 @@ for (const category of [...detailCategories, 'Машины']) {
 }
 
 function updateDetails() {
-  for (const category of detailCategories) {
+  for (const category of environmentCategories) {
     if (detailSwitches.get(category).checked) enabledDetails.add(category);
     else enabledDetails.delete(category);
   }
@@ -574,6 +724,7 @@ document.addEventListener('pointerlockchange', () => {
   start.hidden = active;
   dot.hidden = !active;
   hud.hidden = !active;
+  ammoHud.hidden = !active;
   moveDirection = 0;
   heldShiftKeys.clear();
   weapon.stop();
@@ -651,6 +802,11 @@ renderer.setAnimationLoop(now => {
   const proximity = 1 - Math.abs(lightFocus - lampDistance) / (lampSpacing / 2);
   streetLight.intensity = 200 * THREE.MathUtils.smoothstep(proximity, 0, 0.45);
   const originDepth = index * tileLength;
+  const beaconPhase = now % 2500;
+  warningLamp.color.setHex(beaconPhase < 140 || (beaconPhase > 330 && beaconPhase < 445) ? 0xffb657 : 0x835536);
+  weather.update(active && roundRunning ? dt : 0, distance, originDepth, streetLight, street.fog, canOccupy);
+  streetEvents.update(active && roundRunning ? dt : 0, distance, originDepth,
+    street.phase, tiles, enabledDetails.has(routeEvents), playAt);
   if (resetActors) {
     zombies.reset(findAnchor);
     resetActors = false;

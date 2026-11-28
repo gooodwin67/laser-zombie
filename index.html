@@ -21,16 +21,47 @@
     #details label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
     #street-select { display: grid; gap: 6px; }
     #hud { position: fixed; top: 14px; left: 14px; padding: 7px 10px; background: #111719b3; pointer-events: none; }
+    #ammo {
+      --ink: #f1cb85;
+      position: fixed;
+      left: max(16px, env(safe-area-inset-left));
+      bottom: max(16px, env(safe-area-inset-bottom));
+      width: min(270px, calc(100vw - 32px));
+      padding: 9px 14px 12px;
+      border-left: 3px solid var(--ink);
+      border-radius: 0 5px 5px 0;
+      background: linear-gradient(105deg, #141919ef, #141919cc);
+      color: #fff7e8;
+      pointer-events: none;
+    }
+    #ammo.low { --ink: #ffa16c; }
+    .ammo-readout { display: flex; align-items: baseline; gap: 6px; font-variant-numeric: tabular-nums; }
+    #ammo-count { font-size: clamp(34px, 3.5vw, 48px); line-height: 1; letter-spacing: -.055em; }
+    #ammo-total { color: #cfcec4; font-size: 17px; }
+    #ammo-label { margin-left: auto; font-size: 12px; font-weight: 700; color: var(--ink); }
+    #ammo-rounds { display: flex; gap: 2px; margin-top: 9px; }
+    #ammo-rounds i {
+      flex: 1; height: 13px; background: var(--ink);
+      clip-path: polygon(50% 0, 82% 22%, 82% 42%, 100% 49%, 100% 100%, 0 100%, 0 49%, 18% 42%, 18% 22%);
+      transition: background-color 90ms;
+    }
+    #ammo-rounds i:nth-child(5n):not(:last-child) { margin-right: 3px; }
+    #ammo-rounds i.spent { background: #444a48; }
     #dot { position: fixed; top: 50%; left: 50%; width: 4px; height: 4px; border-radius: 50%; background: #fff9; transform: translate(-50%, -50%); pointer-events: none; }
   </style>
 </head>
 <body>
   <div id="dot" hidden></div>
   <div id="hud" hidden><span id="street-name"></span> · <strong id="timer">2:00</strong> · Esc — настройки</div>
+  <aside id="ammo" aria-label="Боезапас" hidden>
+    <div class="ammo-readout"><strong id="ammo-count"></strong><span id="ammo-total"></span><span id="ammo-label"></span></div>
+    <div id="ammo-rounds" aria-hidden="true"></div>
+  </aside>
   <div id="start">
     <section id="menu" aria-labelledby="menu-title">
       <h1 id="menu-title">Туманная улица</h1>
       <label id="street-select">Улица <select id="street"></select></label>
+      <label><input type="checkbox" id="weather-switch" checked> Дождь и гроза</label>
       <p id="model-status" role="status">Загрузка зомби…</p>
       <fieldset id="details"><legend>Детали окружения</legend></fieldset>
       <button id="toggle-details" type="button">Отключить все детали</button>
